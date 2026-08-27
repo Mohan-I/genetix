@@ -27,8 +27,29 @@ import {
   X,
   Download,
   Printer,
-  Share2
+  Share2,
+  PieChart as PieChartIcon,
+  LineChart as LineChartIcon
 } from 'lucide-react';
+import {
+  LineChart,
+  Line,
+  BarChart,
+  Bar,
+  PieChart,
+  Pie,
+  Cell,
+  ResponsiveContainer,
+  Tooltip,
+  Legend,
+  CartesianGrid,
+  XAxis,
+  YAxis,
+  AreaChart,
+  Area,
+  ComposedChart,
+  Scatter
+} from 'recharts';
 import { VCFParser } from './VCFParser';
 
 // ============================================================================
@@ -64,8 +85,41 @@ interface FileProcessingProgress {
   estimatedTimeRemaining: number;
 }
 
+interface VariantData {
+  gene: string;
+  disease: string;
+  zygosity: string;
+  isPathogenic: boolean;
+  isClinicallyRelevant: boolean;
+  chromosome: string;
+  position: number;
+  referenceAllele: string;
+  alternateAllele: string;
+  quality: number;
+  depth: number;
+  alleleFrequency: number;
+}
+
 // ============================================================================
-// 2. PGT ENGINE
+// 2. CHART COLORS
+// ============================================================================
+
+const CHART_COLORS = {
+  unaffected: '#10b981',
+  carriers: '#f59e0b',
+  affected: '#ef4444',
+  aneuploid: '#8b5cf6',
+  mosaic: '#ec4899',
+  euploid: '#06b6d4',
+  pathogenic: '#ef4444',
+  benign: '#10b981',
+  vus: '#f59e0b'
+};
+
+const PIE_COLORS = ['#10b981', '#f59e0b', '#ef4444', '#8b5cf6', '#ec4899', '#06b6d4'];
+
+// ============================================================================
+// 3. PGT ENGINE (Extended)
 // ============================================================================
 
 class PGTEngine {
@@ -217,10 +271,539 @@ class PGTEngine {
       riskSummary
     };
   }
+
+  // Generate variant distribution data for charts
+  static generateVariantDistribution(variants: VariantData[]): {
+    byGene: { gene: string; count: number; pathogenic: number }[];
+    byChromosome: { chromosome: string; count: number }[];
+    byZygosity: { zygosity: string; count: number }[];
+    pathogenicity: { pathogenic: number; benign: number; vus: number };
+  } {
+    const geneMap = new Map<string, { count: number; pathogenic: number }>();
+    const chromMap = new Map<string, number>();
+    const zygosityMap = new Map<string, number>();
+    let pathogenic = 0;
+    let benign = 0;
+    let vus = 0;
+
+    variants.forEach(v => {
+      // By gene
+      const geneKey = v.gene || 'Unknown';
+      const existing = geneMap.get(geneKey) || { count: 0, pathogenic: 0 };
+      existing.count++;
+      if (v.isPathogenic) existing.pathogenic++;
+      geneMap.set(geneKey, existing);
+
+      // By chromosome
+      const chrom = v.chromosome || 'Unknown';
+      chromMap.set(chrom, (chromMap.get(chrom) || 0) + 1);
+
+      // By zygosity
+      const zyg = v.zygosity || 'Unknown';
+      zygosityMap.set(zyg, (zygosityMap.get(zyg) || 0) + 1);
+
+      // Pathogenicity
+      if (v.isPathogenic) pathogenic++;
+      else if (v.zygosity === 'VUS' || v.zygosity === 'Unknown') vus++;
+      else benign++;
+    });
+
+    return {
+      byGene: Array.from(geneMap.entries())
+        .map(([gene, data]) => ({ gene, count: data.count, pathogenic: data.pathogenic }))
+        .sort((a, b) => b.count - a.count)
+        .slice(0, 15),
+      byChromosome: Array.from(chromMap.entries())
+        .map(([chromosome, count]) => ({ chromosome, count }))
+        .sort((a, b) => b.count - a.count),
+      byZygosity: Array.from(zygosityMap.entries())
+        .map(([zygosity, count]) => ({ zygosity, count })),
+      pathogenicity: { pathogenic, benign, vus }
+    };
+  }
 }
 
 // ============================================================================
-// 3. PGT SIMULATOR COMPONENT
+// 4. CHART COMPONENTS
+// ============================================================================
+
+interface VariantChartProps {
+  variants: VariantData[];
+  results: PGTResults;
+}
+
+const VariantCharts: React.FC<VariantChartProps> = ({ variants, results }) => {
+  const [activeChart, setActiveChart] = useState<'distribution' | 'pathogenicity' | 'genes' | 'chromosomes'>('distribution');
+  
+  const variantData = useMemo(() => 
+    PGTEngine.generateVariantDistribution(variants),
+    [variants]
+  );
+
+  // Pie chart data for embryo outcomes
+  const embryoPieData = [
+    { name: 'Unaffected', value: results.unaffected.percentage },
+    { name: 'Carriers', value: results.carriers.percentage },
+    { name: 'Affected', value: results.affected.percentage }
+  ].filter(d => d.value > 0);
+
+  // Pie chart data for PGT-A
+  const pgtaPieData = [
+    { name: 'Euploid', value: results.aneuploid.percentage },
+    { name: 'Aneuploid', value: results.aneuploid.percentage },
+    { name: 'Mosaic', value: results.mosaic.percentage }
+  ].filter(d => d.value > 0);
+
+  // Pathogenicity pie data
+  const pathogenicityPieData = [
+    { name: 'Pathogenic', value: variantData.pathogenicity.pathogenic },
+    { name: 'Benign', value: variantData.pathogenicity.benign },
+    { name: 'VUS', value: variantData.pathogenicity.vus }
+  ].filter(d => d.value > 0);
+
+  const CustomTooltip = ({ active, payload, label }: any) => {
+    if (active && payload && payload.length) {
+      return (
+        <div className="bg-[#0a0a0c] border border-emerald-500/30 rounded px-3 py-2 shadow-xl backdrop-blur-sm">
+          <p className="text-[10px] font-mono text-white/60">{label}</p>
+          <p className="text-sm font-mono text-white">
+            {payload[0].value.toFixed(1)}%
+          </p>
+        </div>
+      );
+    }
+    return null;
+  };
+
+  const chartButtons = [
+    { id: 'distribution', label: 'Embryo Distribution', icon: <PieChartIcon className="w-3 h-3" /> },
+    { id: 'pathogenicity', label: 'Pathogenicity', icon: <AlertCircle className="w-3 h-3" /> },
+    { id: 'genes', label: 'Top Genes', icon: <Dna className="w-3 h-3" /> },
+    { id: 'chromosomes', label: 'Chromosomes', icon: <BarChart3 className="w-3 h-3" /> }
+  ];
+
+  return (
+    <div className="space-y-4">
+      {/* Chart Navigation */}
+      <div className="flex flex-wrap gap-1.5 border-b border-white/10 pb-3">
+        {chartButtons.map(btn => (
+          <button
+            key={btn.id}
+            onClick={() => setActiveChart(btn.id as any)}
+            className={`px-3 py-1.5 text-[9px] font-mono uppercase tracking-wider transition-all flex items-center gap-1.5 rounded ${
+              activeChart === btn.id
+                ? 'bg-emerald-500/20 text-emerald-400 border border-emerald-500/30'
+                : 'text-white/30 hover:text-white/60 border border-transparent'
+            }`}
+          >
+            {btn.icon}
+            {btn.label}
+          </button>
+        ))}
+      </div>
+
+      {/* Chart Content */}
+      <div className="h-[280px] w-full">
+        <ResponsiveContainer width="100%" height="100%">
+          {activeChart === 'distribution' && (
+            <PieChart>
+              <Pie
+                data={embryoPieData}
+                cx="50%"
+                cy="50%"
+                innerRadius={50}
+                outerRadius={90}
+                paddingAngle={3}
+                dataKey="value"
+                label={({ name, percent }) => `${name}: ${(percent * 100).toFixed(0)}%`}
+                labelLine={{ stroke: '#ffffff30', strokeWidth: 1 }}
+              >
+                {embryoPieData.map((_, index) => (
+                  <Cell key={`cell-${index}`} fill={PIE_COLORS[index % PIE_COLORS.length]} stroke="#0a0a0c" strokeWidth={2} />
+                ))}
+              </Pie>
+              <Tooltip content={<CustomTooltip />} />
+              <Legend 
+                verticalAlign="bottom" 
+                height={40}
+                wrapperStyle={{ 
+                  fontSize: '9px', 
+                  fontFamily: 'monospace',
+                  paddingTop: '4px'
+                }}
+                formatter={(value) => <span className="text-white/60">{value}</span>}
+              />
+            </PieChart>
+          )}
+
+          {activeChart === 'pathogenicity' && (
+            <PieChart>
+              <Pie
+                data={pathogenicityPieData}
+                cx="50%"
+                cy="50%"
+                innerRadius={50}
+                outerRadius={90}
+                paddingAngle={3}
+                dataKey="value"
+                label={({ name, percent }) => `${name}: ${(percent * 100).toFixed(0)}%`}
+                labelLine={{ stroke: '#ffffff30', strokeWidth: 1 }}
+              >
+                {pathogenicityPieData.map((_, index) => (
+                  <Cell 
+                    key={`cell-${index}`} 
+                    fill={[CHART_COLORS.pathogenic, CHART_COLORS.benign, CHART_COLORS.vus][index]} 
+                    stroke="#0a0a0c" 
+                    strokeWidth={2} 
+                  />
+                ))}
+              </Pie>
+              <Tooltip content={<CustomTooltip />} />
+              <Legend 
+                verticalAlign="bottom" 
+                height={40}
+                wrapperStyle={{ 
+                  fontSize: '9px', 
+                  fontFamily: 'monospace',
+                  paddingTop: '4px'
+                }}
+                formatter={(value) => <span className="text-white/60">{value}</span>}
+              />
+            </PieChart>
+          )}
+
+          {activeChart === 'genes' && (
+            <BarChart data={variantData.byGene.slice(0, 10)} layout="vertical" margin={{ left: 60, right: 20, top: 10, bottom: 10 }}>
+              <CartesianGrid strokeDasharray="3 3" stroke="#ffffff10" />
+              <XAxis type="number" tick={{ fill: '#ffffff40', fontSize: 9 }} />
+              <YAxis 
+                type="category" 
+                dataKey="gene" 
+                tick={{ fill: '#ffffff60', fontSize: 8, fontFamily: 'monospace' }}
+                width={55}
+              />
+              <Tooltip 
+                content={({ active, payload }) => {
+                  if (active && payload && payload.length) {
+                    const data = payload[0].payload;
+                    return (
+                      <div className="bg-[#0a0a0c] border border-emerald-500/30 rounded px-3 py-2">
+                        <p className="text-[10px] font-mono text-white/80">{data.gene}</p>
+                        <p className="text-[9px] text-white/60">Total: {data.count}</p>
+                        <p className="text-[9px] text-red-400">Pathogenic: {data.pathogenic}</p>
+                      </div>
+                    );
+                  }
+                  return null;
+                }}
+              />
+              <Bar dataKey="count" fill="#10b981" radius={[0, 4, 4, 0]}>
+                {variantData.byGene.slice(0, 10).map((entry, index) => (
+                  <Cell 
+                    key={`bar-${index}`} 
+                    fill={entry.pathogenic > 0 ? '#ef4444' : '#10b981'} 
+                  />
+                ))}
+              </Bar>
+            </BarChart>
+          )}
+
+          {activeChart === 'chromosomes' && (
+            <BarChart data={variantData.byChromosome} margin={{ top: 10, right: 20, left: 10, bottom: 20 }}>
+              <CartesianGrid strokeDasharray="3 3" stroke="#ffffff10" />
+              <XAxis 
+                dataKey="chromosome" 
+                tick={{ fill: '#ffffff40', fontSize: 9 }}
+                angle={-45}
+                textAnchor="end"
+                height={50}
+              />
+              <YAxis tick={{ fill: '#ffffff40', fontSize: 9 }} />
+              <Tooltip 
+                content={({ active, payload }) => {
+                  if (active && payload && payload.length) {
+                    const data = payload[0].payload;
+                    return (
+                      <div className="bg-[#0a0a0c] border border-emerald-500/30 rounded px-3 py-2">
+                        <p className="text-[10px] font-mono text-white/80">Chromosome {data.chromosome}</p>
+                        <p className="text-[9px] text-white/60">Variants: {data.count}</p>
+                      </div>
+                    );
+                  }
+                  return null;
+                }}
+              />
+              <Bar dataKey="count" fill="#8b5cf6" radius={[4, 4, 0, 0]}>
+                {variantData.byChromosome.map((_, index) => (
+                  <Cell key={`bar-${index}`} fill={PIE_COLORS[index % PIE_COLORS.length]} />
+                ))}
+              </Bar>
+            </BarChart>
+          )}
+        </ResponsiveContainer>
+      </div>
+
+      {/* Summary Stats */}
+      <div className="grid grid-cols-2 md:grid-cols-4 gap-2 pt-2 border-t border-white/5">
+        <div className="text-center">
+          <div className="text-[8px] text-white/30 font-mono uppercase">Total Variants</div>
+          <div className="text-sm font-light text-white">{variants.length}</div>
+        </div>
+        <div className="text-center">
+          <div className="text-[8px] text-white/30 font-mono uppercase">Pathogenic</div>
+          <div className="text-sm font-light text-red-400">{variantData.pathogenicity.pathogenic}</div>
+        </div>
+        <div className="text-center">
+          <div className="text-[8px] text-white/30 font-mono uppercase">Benign</div>
+          <div className="text-sm font-light text-emerald-400">{variantData.pathogenicity.benign}</div>
+        </div>
+        <div className="text-center">
+          <div className="text-[8px] text-white/30 font-mono uppercase">VUS</div>
+          <div className="text-sm font-light text-yellow-400">{variantData.pathogenicity.vus}</div>
+        </div>
+      </div>
+    </div>
+  );
+};
+
+// ============================================================================
+// 5. REPORT MODAL
+// ============================================================================
+
+interface ReportModalProps {
+  isOpen: boolean;
+  onClose: () => void;
+  results: PGTResults;
+  variants: VariantData[];
+  maternalAge: number;
+  paternalAge: number;
+  selectedGene: string;
+  isCarrier: boolean;
+}
+
+const ReportModal: React.FC<ReportModalProps> = ({
+  isOpen,
+  onClose,
+  results,
+  variants,
+  maternalAge,
+  paternalAge,
+  selectedGene,
+  isCarrier
+}) => {
+  if (!isOpen) return null;
+
+  const downloadReport = () => {
+    const reportData = {
+      reportType: 'PGT Assessment Report',
+      generated: new Date().toISOString(),
+      couple: {
+        maternalAge,
+        paternalAge,
+        isCarrierConcordant: isCarrier,
+        recessiveGene: selectedGene
+      },
+      embryoResults: {
+        total: results.embryoCount,
+        unaffected: results.unaffected,
+        carriers: results.carriers,
+        affected: results.affected,
+        aneuploid: results.aneuploid,
+        mosaic: results.mosaic
+      },
+      variants: variants.map(v => ({
+        gene: v.gene || 'Unknown',
+        disease: v.disease || 'Unknown',
+        zygosity: v.zygosity || 'Unknown',
+        isPathogenic: v.isPathogenic || false,
+        chromosome: v.chromosome || 'Unknown',
+        position: v.position || 0
+      })),
+      clinicalRecommendations: results.recommendations,
+      riskSummary: results.riskSummary
+    };
+
+    const blob = new Blob([JSON.stringify(reportData, null, 2)], { type: 'application/json' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = `pgt_report_${new Date().toISOString().slice(0, 19).replace(/:/g, '-')}.json`;
+    a.click();
+    URL.revokeObjectURL(url);
+  };
+
+  const printReport = () => {
+    window.print();
+  };
+
+  return (
+    <div className="fixed inset-0 bg-black/90 backdrop-blur-sm flex items-center justify-center z-[9999] p-4">
+      <div className="bg-[#0a0a0c] border border-white/10 p-4 md:p-6 w-full max-w-5xl max-h-[95vh] overflow-y-auto relative z-[10000] print:max-h-none print:overflow-visible">
+        {/* Header */}
+        <div className="flex justify-between items-center mb-4 print:mb-2">
+          <div className="flex items-center gap-3">
+            <div className="w-10 h-10 bg-emerald-500/10 rounded flex items-center justify-center">
+              <Dna className="w-5 h-5 text-emerald-500" />
+            </div>
+            <div>
+              <h3 className="text-sm font-mono text-white/80">GENETIX PGT Report</h3>
+              <p className="text-[10px] text-white/40 font-mono">Preimplantation Genetic Testing Assessment</p>
+            </div>
+          </div>
+          <div className="flex gap-2 print:hidden">
+            <button
+              onClick={downloadReport}
+              className="p-2 text-white/40 hover:text-white/80 transition-colors"
+              title="Download Report"
+            >
+              <Download className="w-4 h-4" />
+            </button>
+            <button
+              onClick={printReport}
+              className="p-2 text-white/40 hover:text-white/80 transition-colors"
+              title="Print Report"
+            >
+              <Printer className="w-4 h-4" />
+            </button>
+            <button
+              onClick={onClose}
+              className="p-2 text-white/40 hover:text-white/80 transition-colors"
+              title="Close"
+            >
+              <X className="w-4 h-4" />
+            </button>
+          </div>
+        </div>
+
+        {/* Report Content */}
+        <div className="space-y-4 print:space-y-3">
+          {/* Meta Info */}
+          <div className="grid grid-cols-2 md:grid-cols-4 gap-2 text-[9px] text-white/40 font-mono border-b border-white/10 pb-3 print:pb-2">
+            <div>Generated: {new Date().toLocaleString()}</div>
+            <div>Maternal Age: {maternalAge}</div>
+            <div>Paternal Age: {paternalAge}</div>
+            <div>Gene: {selectedGene}</div>
+          </div>
+
+          {/* Carrier Status */}
+          <div className={`p-3 rounded border ${
+            isCarrier ? 'bg-yellow-500/10 border-yellow-500/30' : 'bg-emerald-500/10 border-emerald-500/30'
+          }`}>
+            <div className="flex items-center gap-3">
+              {isCarrier ? (
+                <AlertCircle className="w-5 h-5 text-yellow-400" />
+              ) : (
+                <CheckCircle className="w-5 h-5 text-emerald-400" />
+              )}
+              <div>
+                <div className="text-sm font-medium text-white/90">
+                  {isCarrier ? '⚠️ Carrier Concordance Detected' : '✅ No Carrier Concordance'}
+                </div>
+                <div className="text-[10px] text-white/40 font-mono">
+                  {isCarrier 
+                    ? `Both parents are carriers for ${selectedGene} - 25% affected-embryo risk`
+                    : 'Population-level risk only for recessive conditions'}
+                </div>
+              </div>
+            </div>
+          </div>
+
+          {/* Charts Section */}
+          {variants.length > 0 && (
+            <div className="border border-white/10 rounded p-3">
+              <div className="text-[10px] text-white/40 uppercase font-mono tracking-wider mb-2">
+                Variant Analysis
+              </div>
+              <VariantCharts variants={variants} results={results} />
+            </div>
+          )}
+
+          {/* Embryo Metrics */}
+          <div className="grid grid-cols-2 md:grid-cols-4 gap-3">
+            <div className="bg-white/5 p-3 rounded border border-white/5 text-center">
+              <div className="text-[8px] text-white/30 uppercase font-mono">Embryos</div>
+              <div className="text-2xl font-light text-white">{results.embryoCount}</div>
+            </div>
+            <div className="bg-emerald-500/5 p-3 rounded border border-emerald-500/20 text-center">
+              <div className="text-[8px] text-white/30 uppercase font-mono">Unaffected</div>
+              <div className="text-2xl font-light text-emerald-400">{results.unaffected.count}</div>
+              <div className="text-[8px] text-emerald-400/60">{results.unaffected.percentage.toFixed(0)}%</div>
+            </div>
+            <div className="bg-yellow-500/5 p-3 rounded border border-yellow-500/20 text-center">
+              <div className="text-[8px] text-white/30 uppercase font-mono">Carriers</div>
+              <div className="text-2xl font-light text-yellow-400">{results.carriers.count}</div>
+              <div className="text-[8px] text-yellow-400/60">{results.carriers.percentage.toFixed(0)}%</div>
+            </div>
+            <div className={`p-3 rounded border text-center ${
+              results.affected.count > 1 ? 'bg-red-500/5 border-red-500/20' : 'bg-emerald-500/5 border-emerald-500/20'
+            }`}>
+              <div className="text-[8px] text-white/30 uppercase font-mono">Affected</div>
+              <div className={`text-2xl font-light ${
+                results.affected.count > 1 ? 'text-red-400' : 'text-emerald-400'
+              }`}>
+                {results.affected.count}
+              </div>
+              <div className={`text-[8px] ${
+                results.affected.count > 1 ? 'text-red-400/60' : 'text-emerald-400/60'
+              }`}>
+                {results.affected.percentage.toFixed(0)}%
+              </div>
+            </div>
+          </div>
+
+          {/* Risk Summary */}
+          <div className={`p-3 rounded border ${
+            results.affected.percentage > 15 ? 'bg-red-500/10 border-red-500/30' :
+            results.affected.percentage > 5 ? 'bg-yellow-500/10 border-yellow-500/30' :
+            'bg-emerald-500/10 border-emerald-500/30'
+          }`}>
+            <div className="flex items-start gap-2">
+              {results.affected.percentage > 15 ? (
+                <AlertTriangle className="w-4 h-4 text-red-400 flex-shrink-0 mt-0.5" />
+              ) : results.affected.percentage > 5 ? (
+                <Info className="w-4 h-4 text-yellow-400 flex-shrink-0 mt-0.5" />
+              ) : (
+                <CheckCircle className="w-4 h-4 text-emerald-400 flex-shrink-0 mt-0.5" />
+              )}
+              <div>
+                <div className="text-sm font-light text-white/90">{results.riskSummary}</div>
+                <div className="text-[8px] text-white/40 font-mono mt-1">
+                  Based on {results.embryoCount} projected embryos
+                </div>
+              </div>
+            </div>
+          </div>
+
+          {/* Recommendations */}
+          <div>
+            <div className="text-[10px] text-white/40 uppercase font-mono tracking-wider mb-2">
+              Clinical Recommendations
+            </div>
+            <ul className="space-y-1 bg-white/5 p-3 rounded border border-white/5">
+              {results.recommendations.map((rec, idx) => (
+                <li key={idx} className="text-[10px] text-white/60 font-mono flex items-start gap-2">
+                  <span className="text-emerald-500 mt-0.5">▸</span>
+                  {rec}
+                </li>
+              ))}
+            </ul>
+          </div>
+
+          {/* Disclaimer */}
+          <div className="p-3 bg-red-500/5 border border-red-500/20 rounded print:bg-transparent print:border-red-500/10">
+            <p className="text-[8px] text-white/30 font-mono leading-relaxed">
+              ⚠️ This report is generated for educational purposes only. Genetic outcomes are probabilistic and actual results may vary. 
+              Not intended for clinical decision-making. Always consult with qualified healthcare providers for medical advice.
+            </p>
+          </div>
+        </div>
+      </div>
+    </div>
+  );
+};
+
+// ============================================================================
+// 6. MAIN PGT SIMULATOR COMPONENT
 // ============================================================================
 
 export const PGTSimulator: React.FC<PGTSimulatorProps> = ({
@@ -235,7 +818,7 @@ export const PGTSimulator: React.FC<PGTSimulatorProps> = ({
   const [selectedRecessive, setSelectedRecessive] = useState(recessiveGene);
   const [showAllResults, setShowAllResults] = useState(false);
   const [isCarrier, setIsCarrier] = useState(isCarrierConcordant);
-  const [importedVariants, setImportedVariants] = useState<any[]>([]);
+  const [importedVariants, setImportedVariants] = useState<VariantData[]>([]);
   const [showFileProcessor, setShowFileProcessor] = useState(false);
   const [showReportModal, setShowReportModal] = useState(false);
   const [isProcessingVCF, setIsProcessingVCF] = useState(false);
@@ -250,11 +833,9 @@ export const PGTSimulator: React.FC<PGTSimulatorProps> = ({
     { gene: 'BRCA2', disease: 'Breast Cancer', prevalence: 0.018 }
   ];
 
-  // FIXED: Handle undefined disease property
   const results = useMemo(() => {
-    // Check if imported variants contain relevant genes
     const hasRelevantVariant = importedVariants.some(v => {
-      const disease = v.disease || v.condition || '';
+      const disease = v.disease || '';
       return v.gene === selectedRecessive || 
              disease.includes(recessiveConditions.find(c => c.gene === selectedRecessive)?.disease || '');
     });
@@ -276,10 +857,20 @@ export const PGTSimulator: React.FC<PGTSimulatorProps> = ({
   }, [results, onResultsGenerated]);
 
   const handleVariantsProcessed = (variants: any[]) => {
-    setImportedVariants(variants);
-    // Check if any variants match the selected recessive gene
-    const hasMatch = variants.some(v => {
-      const disease = v.disease || v.condition || '';
+    const typedVariants = variants.map(v => ({
+      ...v,
+      chromosome: v.chromosome || v.chr || 'Unknown',
+      position: v.position || v.pos || 0,
+      isClinicallyRelevant: v.isClinicallyRelevant || false,
+      isPathogenic: v.isPathogenic || false,
+      gene: v.gene || 'Unknown',
+      disease: v.disease || v.condition || 'Unknown',
+      zygosity: v.zygosity || 'Unknown'
+    }));
+    setImportedVariants(typedVariants);
+    
+    const hasMatch = typedVariants.some(v => {
+      const disease = v.disease || '';
       return v.gene === selectedRecessive || 
              disease.includes(recessiveConditions.find(c => c.gene === selectedRecessive)?.disease || '');
     });
@@ -292,225 +883,10 @@ export const PGTSimulator: React.FC<PGTSimulatorProps> = ({
     setShowReportModal(true);
   };
 
-  const downloadReport = () => {
-    const reportData = {
-      reportType: 'PGT Assessment',
-      generated: new Date().toISOString(),
-      couple: {
-        maternalAge,
-        paternalAge,
-        isCarrierConcordant: isCarrier,
-        recessiveGene: selectedRecessive
-      },
-      results,
-      importedVariants: importedVariants.map(v => ({
-        gene: v.gene || 'Unknown',
-        disease: v.disease || v.condition || 'Unknown',
-        zygosity: v.zygosity || 'Unknown',
-        isPathogenic: v.isPathogenic || false
-      })),
-      clinicalRecommendations: results.recommendations
-    };
-
-    const blob = new Blob([JSON.stringify(reportData, null, 2)], { type: 'application/json' });
-    const url = URL.createObjectURL(blob);
-    const a = document.createElement('a');
-    a.href = url;
-    a.download = `pgt_report_${new Date().toISOString().slice(0, 19).replace(/:/g, '-')}.json`;
-    a.click();
-    URL.revokeObjectURL(url);
-    setShowReportModal(false);
-  };
-
-  const printReport = () => {
-    window.print();
-  };
-
-  const getRiskColor = (percentage: number, high: number = 30, medium: number = 15) => {
-    if (percentage > high) return 'text-red-400';
-    if (percentage > medium) return 'text-yellow-400';
-    return 'text-emerald-400';
-  };
-
   const getRiskBgColor = (percentage: number, high: number = 30, medium: number = 15) => {
     if (percentage > high) return 'bg-red-500/20 border-red-500/30';
     if (percentage > medium) return 'bg-yellow-500/20 border-yellow-500/30';
     return 'bg-emerald-500/20 border-emerald-500/30';
-  };
-
-  // Report Modal
-  const ReportModal: React.FC = () => {
-    if (!showReportModal) return null;
-
-    return (
-      <div className="fixed inset-0 bg-black/90 backdrop-blur-sm flex items-center justify-center z-[9999] p-4">
-        <div className="bg-[#0a0a0c] border border-white/10 p-6 w-full max-w-4xl max-h-[90vh] overflow-y-auto relative z-[10000]">
-          <div className="flex justify-between items-center mb-4">
-            <h3 className="text-sm font-mono text-white/80 flex items-center gap-2">
-              <FileText className="w-4 h-4 text-emerald-500" />
-              PGT Assessment Report
-            </h3>
-            <button
-              onClick={() => setShowReportModal(false)}
-              className="text-white/40 hover:text-white/80 transition-colors p-1"
-            >
-              <X className="w-4 h-4" />
-            </button>
-          </div>
-
-          <div className="space-y-6">
-            {/* Header */}
-            <div className="border-b border-white/10 pb-4">
-              <div className="flex items-center gap-3">
-                <div className="w-10 h-10 bg-emerald-500/10 rounded flex items-center justify-center">
-                  <Dna className="w-5 h-5 text-emerald-500" />
-                </div>
-                <div>
-                  <h2 className="text-lg font-light text-white/90">GENETIX PGT Report</h2>
-                  <p className="text-[10px] text-white/40 font-mono">Preimplantation Genetic Testing Assessment</p>
-                </div>
-              </div>
-              <div className="mt-3 grid grid-cols-2 md:grid-cols-4 gap-2 text-[10px] text-white/40 font-mono">
-                <div>Generated: {new Date().toLocaleString()}</div>
-                <div>Maternal Age: {maternalAge}</div>
-                <div>Paternal Age: {paternalAge}</div>
-                <div>Gene: {selectedRecessive}</div>
-              </div>
-            </div>
-
-            {/* Carrier Status */}
-            <div className={`p-4 rounded border ${
-              isCarrier ? 'bg-yellow-500/10 border-yellow-500/30' : 'bg-emerald-500/10 border-emerald-500/30'
-            }`}>
-              <div className="flex items-center gap-3">
-                {isCarrier ? (
-                  <AlertCircle className="w-5 h-5 text-yellow-400" />
-                ) : (
-                  <CheckCircle className="w-5 h-5 text-emerald-400" />
-                )}
-                <div>
-                  <div className="text-sm font-medium text-white/90">
-                    {isCarrier ? '⚠️ Carrier Concordance Detected' : '✅ No Carrier Concordance'}
-                  </div>
-                  <div className="text-[10px] text-white/40 font-mono">
-                    {isCarrier 
-                      ? `Both parents are carriers for ${selectedRecessive} - 25% affected-embryo risk`
-                      : 'Population-level risk only for recessive conditions'}
-                  </div>
-                </div>
-              </div>
-            </div>
-
-            {/* Embryo Metrics */}
-            <div className="grid grid-cols-2 md:grid-cols-4 gap-3">
-              <div className="bg-white/5 p-3 rounded border border-white/5 text-center">
-                <div className="text-[8px] text-white/30 uppercase font-mono">Embryos</div>
-                <div className="text-2xl font-light text-white">{results.embryoCount}</div>
-              </div>
-              <div className="bg-emerald-500/5 p-3 rounded border border-emerald-500/20 text-center">
-                <div className="text-[8px] text-white/30 uppercase font-mono">Unaffected</div>
-                <div className="text-2xl font-light text-emerald-400">{results.unaffected.count}</div>
-                <div className="text-[8px] text-emerald-400/60">{results.unaffected.percentage.toFixed(0)}%</div>
-              </div>
-              <div className="bg-yellow-500/5 p-3 rounded border border-yellow-500/20 text-center">
-                <div className="text-[8px] text-white/30 uppercase font-mono">Carriers</div>
-                <div className="text-2xl font-light text-yellow-400">{results.carriers.count}</div>
-                <div className="text-[8px] text-yellow-400/60">{results.carriers.percentage.toFixed(0)}%</div>
-              </div>
-              <div className={`p-3 rounded border text-center ${
-                results.affected.count > 1 ? 'bg-red-500/5 border-red-500/20' : 'bg-emerald-500/5 border-emerald-500/20'
-              }`}>
-                <div className="text-[8px] text-white/30 uppercase font-mono">Affected</div>
-                <div className={`text-2xl font-light ${
-                  results.affected.count > 1 ? 'text-red-400' : 'text-emerald-400'
-                }`}>
-                  {results.affected.count}
-                </div>
-                <div className={`text-[8px] ${
-                  results.affected.count > 1 ? 'text-red-400/60' : 'text-emerald-400/60'
-                }`}>
-                  {results.affected.percentage.toFixed(0)}%
-                </div>
-              </div>
-            </div>
-
-            {/* Recommendations */}
-            <div>
-              <div className="text-[10px] text-white/40 uppercase font-mono tracking-wider mb-2">
-                Clinical Recommendations
-              </div>
-              <ul className="space-y-1 bg-white/5 p-3 rounded border border-white/5">
-                {results.recommendations.map((rec, idx) => (
-                  <li key={idx} className="text-[10px] text-white/60 font-mono flex items-start gap-2">
-                    <span className="text-emerald-500 mt-0.5">▸</span>
-                    {rec}
-                  </li>
-                ))}
-              </ul>
-            </div>
-
-            {/* Imported Variants Summary */}
-            {importedVariants.length > 0 && (
-              <div>
-                <div className="text-[10px] text-white/40 uppercase font-mono tracking-wider mb-2">
-                  Imported Variants ({importedVariants.length})
-                </div>
-                <div className="max-h-40 overflow-y-auto space-y-1 bg-white/5 p-2 rounded border border-white/5">
-                  {importedVariants.slice(0, 20).map((v, idx) => (
-                    <div key={idx} className="flex items-center justify-between text-[9px] font-mono">
-                      <span className="text-white/60">{v.gene || 'Unknown'}</span>
-                      <span className="text-white/40">{v.disease || v.condition || '—'}</span>
-                      <span className={`text-[7px] px-1.5 py-0.5 rounded ${
-                        v.isPathogenic ? 'bg-red-500/20 text-red-400' : 'bg-white/10 text-white/30'
-                      }`}>
-                        {v.zygosity || 'Unknown'}
-                      </span>
-                    </div>
-                  ))}
-                  {importedVariants.length > 20 && (
-                    <div className="text-[8px] text-white/20 font-mono text-center">
-                      +{importedVariants.length - 20} more variants
-                    </div>
-                  )}
-                </div>
-              </div>
-            )}
-
-            {/* Disclaimer */}
-            <div className="p-3 bg-red-500/5 border border-red-500/20 rounded">
-              <p className="text-[8px] text-white/30 font-mono leading-relaxed">
-                ⚠️ This report is generated for educational purposes only. Genetic outcomes are probabilistic and actual results may vary. 
-                Not intended for clinical decision-making. Always consult with qualified healthcare providers for medical advice.
-              </p>
-            </div>
-
-            {/* Actions */}
-            <div className="flex gap-3 pt-4 border-t border-white/10">
-              <button
-                onClick={downloadReport}
-                className="flex-1 py-2 bg-emerald-500 hover:bg-emerald-400 text-[#0a0a0c] text-xs font-mono font-bold uppercase tracking-wider transition-all flex items-center justify-center gap-2"
-              >
-                <Download className="w-3 h-3" />
-                Download Report
-              </button>
-              <button
-                onClick={printReport}
-                className="flex-1 py-2 bg-white/5 hover:bg-white/10 text-white/60 text-xs font-mono transition-all flex items-center justify-center gap-2"
-              >
-                <Printer className="w-3 h-3" />
-                Print
-              </button>
-              <button
-                onClick={() => setShowReportModal(false)}
-                className="px-4 py-2 bg-white/5 hover:bg-white/10 text-white/40 text-xs font-mono transition-all"
-              >
-                Close
-              </button>
-            </div>
-          </div>
-        </div>
-      </div>
-    );
   };
 
   return (
@@ -570,7 +946,7 @@ export const PGTSimulator: React.FC<PGTSimulatorProps> = ({
 
         {/* Imported Variants Summary */}
         {importedVariants.length > 0 && (
-          <div className="p-2 bg-purple-500/5 border border-purple-500/20 rounded flex items-center justify-between">
+          <div className="p-2 bg-purple-500/5 border border-purple-500/20 rounded flex items-center justify-between flex-wrap gap-2">
             <span className="text-[10px] text-purple-400 font-mono">
               {importedVariants.length.toLocaleString()} clinically relevant variants imported
             </span>
@@ -717,6 +1093,16 @@ export const PGTSimulator: React.FC<PGTSimulatorProps> = ({
 
         {showAllResults && (
           <div className="space-y-4 pt-2 border-t border-white/5">
+            {/* Variant Charts */}
+            {importedVariants.length > 0 && (
+              <div className="border border-white/10 rounded p-3">
+                <div className="text-[10px] text-white/40 uppercase font-mono tracking-wider mb-2">
+                  Variant Analysis
+                </div>
+                <VariantCharts variants={importedVariants} results={results} />
+              </div>
+            )}
+
             <div>
               <div className="text-[10px] text-white/40 uppercase font-mono tracking-wider mb-2">
                 PGT-A (Aneuploidy Screening)
@@ -798,7 +1184,16 @@ export const PGTSimulator: React.FC<PGTSimulatorProps> = ({
       </div>
 
       {/* Report Modal */}
-      <ReportModal />
+      <ReportModal
+        isOpen={showReportModal}
+        onClose={() => setShowReportModal(false)}
+        results={results}
+        variants={importedVariants}
+        maternalAge={maternalAge}
+        paternalAge={paternalAge}
+        selectedGene={selectedRecessive}
+        isCarrier={isCarrier}
+      />
     </div>
   );
 };

@@ -69,7 +69,7 @@ export const ContactPage: React.FC = () => {
   };
 
   const contactInfo = [
-    { icon: <Mail className="w-4 h-4" />, label: "Email", value: "support@genetix.ai", href: "mailto:support@genetix.ai" },
+    { icon: <Mail className="w-4 h-4" />, label: "Email", value: "mohanshyadav@gmail.com", href: "mailto:mohanshyadav@gmail.om" },
     { icon: <MapPin className="w-4 h-4" />, label: "Location", value: "Mumbai, IN", href: "#" },
     { icon: <Phone className="w-4 h-4" />, label: "Phone", value: "+91 (932) 477-3179", href: "tel:+919324773179" },
     { icon: <ClockIcon className="w-4 h-4" />, label: "Hours", value: "24/7 Support", href: "#" }
