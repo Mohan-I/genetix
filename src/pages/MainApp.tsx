@@ -14,6 +14,7 @@ import {
   BarChart3,
   Users,
   Activity,
+  ScanFace,
   Menu,
   X
 } from 'lucide-react';
@@ -36,6 +37,7 @@ import {
 import { analyzeGeneticProbability } from '../services/geminiService';
 import { GeneticDataImporter } from '../components/GeneticDataImporter';
 import { PGTSimulator } from '../components/PGTSimulator';
+import { CraniofacialAnalyzer } from '../components/CraniofacialAnalyzer';
 
 import myopia from '../assets/custom_icons/myopia.svg';
 import diabetes from '../assets/custom_icons/diabetes.svg';
@@ -60,7 +62,7 @@ const initialParent: ParentProfile = {
 };
 
 export const MainApp: React.FC = () => {
-  const [activeTab, setActiveTab] = useState<'pedigree' | 'analysis' | 'pgt'>('analysis');
+  const [activeTab, setActiveTab] = useState<'pedigree' | 'analysis' | 'pgt' | 'craniofacial'>('analysis');
   const [p1, setP1] = useState<ParentProfile>({ ...initialParent, name: 'Mother (Alpha)' });
   const [p2, setP2] = useState<ParentProfile>({ ...initialParent, name: 'Father (Beta)' });
   const [isAnalyzing, setIsAnalyzing] = useState(false);
@@ -287,6 +289,14 @@ export const MainApp: React.FC = () => {
                 <Activity className="w-4 h-4" />
                 PGT Simulator
               </button>
+              <button
+                onClick={() => { setActiveTab('craniofacial'); setIsMobileMenuOpen(false); }}
+                className={`w-full text-left px-3 py-2 text-xs font-mono uppercase tracking-wider flex items-center gap-2 rounded ${activeTab === 'craniofacial' ? 'bg-emerald-500/10 text-emerald-400' : 'text-white/60 hover:bg-white/5'
+                  }`}
+              >
+                <ScanFace className="w-4 h-4" />
+                Craniofacial
+              </button>
             </motion.div>
           )}
         </header>
@@ -328,6 +338,16 @@ export const MainApp: React.FC = () => {
                 <Activity className="w-3 h-3" />
                 PGT Simulator
               </button>
+              <button
+                onClick={() => setActiveTab('craniofacial')}
+                className={`py-3 px-2 text-[10px] font-mono uppercase tracking-wider transition-all border-b-2 flex items-center gap-2 whitespace-nowrap ${activeTab === 'craniofacial'
+                    ? 'border-emerald-500 text-emerald-400'
+                    : 'border-transparent text-white/40 hover:text-white/60'
+                  }`}
+              >
+                <ScanFace className="w-3 h-3" />
+                Craniofacial
+              </button>
             </div>
           </div>
         </div>
@@ -366,6 +386,16 @@ export const MainApp: React.FC = () => {
               >
                 <Activity className="w-3 h-3" />
                 PGT
+              </button>
+              <button
+                onClick={() => setActiveTab('craniofacial')}
+                className={`px-3 py-1.5 text-[9px] font-mono uppercase tracking-wider transition-all border-b-2 flex items-center gap-1.5 whitespace-nowrap ${activeTab === 'craniofacial'
+                    ? 'border-emerald-500 text-emerald-400'
+                    : 'border-transparent text-white/40 hover:text-white/60'
+                  }`}
+              >
+                <ScanFace className="w-3 h-3" />
+                Craniofacial
               </button>
             </div>
           </div>
@@ -453,6 +483,17 @@ export const MainApp: React.FC = () => {
                   console.log('📊 PGT Results:', results);
                 }}
               />
+            </motion.div>
+          ) : activeTab === 'craniofacial' ? (
+            <motion.div
+              key="craniofacial"
+              initial={{ opacity: 0, y: 10 }}
+              animate={{ opacity: 1, y: 0 }}
+              exit={{ opacity: 0, y: -10 }}
+              transition={{ duration: 0.3 }}
+              className="py-3 md:py-6"
+            >
+              <CraniofacialAnalyzer />
             </motion.div>
           ) : (
             <motion.div
@@ -603,7 +644,7 @@ export const MainApp: React.FC = () => {
                       </div>
                     </div>
 
-                    {/* Analysis Output - FIXED: Removed className from ReactMarkdown */}
+                    {/* Analysis Output */}
                     <div className="p-3 md:p-8 border-t border-white/10 bg-[#0a0a0c]">
                       <div className="flex flex-col sm:flex-row items-start sm:items-center justify-between mb-3 md:mb-6 border-b border-white/10 pb-3 md:pb-4 gap-2">
                         <h2 className="text-lg md:text-xl font-light text-white/90">Phenotypic Analysis</h2>
@@ -624,7 +665,6 @@ export const MainApp: React.FC = () => {
                             <div className="h-3 md:h-4 bg-white/5 w-2/3 animate-pulse rounded"></div>
                           </div>
                         ) : (
-                          /* FIX: className removed from ReactMarkdown */
                           <ReactMarkdown>
                             {aiAnalysis || 'Analysis complete. Review the probability distributions above for detailed genetic insights.'}
                           </ReactMarkdown>
