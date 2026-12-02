@@ -8,6 +8,8 @@
 
 Genetix is a sophisticated genetic inheritance prediction platform that combines classical Mendelian genetics with modern machine learning approaches. The application provides a comprehensive suite of tools for analyzing, visualizing, and predicting genetic trait inheritance patterns across generations.
 
+[Watch the video explanation](https://www.loom.com/share/9faa031cfc9748bb9beeee3fd8ce6ae4)
+
 ## 🧬 Why Genetix? And What Problems Does It Solve ?
 
 When applying **Pedigree Logic** and a **Probability Trait Engine** to observational datasets, graph-based familial networks, or entity-trait lineage tracking, the mathematical framework relies on **Conditional Probability**, **Mendelian Factorization**, and **Bayesian Updating**.
